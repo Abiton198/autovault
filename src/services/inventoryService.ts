@@ -209,20 +209,30 @@ export async function saveSelectedPartToInventory(params: {
   await batch.commit();
 }
 
+
 /**
- * Transitions an inventory item's lifecycle status (BOUGHT -> USED, or to DAMAGED / PENDING_RETURN)
- * with optional trail details (date & place) and atomically appends to `audit_logs`.
+ * Transitions an inventory item's lifecycle status (BOUGHT -> USED, or to DAMAGED / PENDING_RETURN).
+ * If `affectedQuantity` is less than the item's current quantity, splits the affected units into
+ * their own status record while keeping the remaining units in active stock.
  */
 export async function transitionPartStatus(params: {
   user: AppUser;
   part: InventoryPart;
   newStatus: PartStatus;
+  affectedQuantity?: number;
   whereBought?: string;
   notes?: string;
   trailDate?: string;
   trailPlace?: string;
 }) {
   const { uid, email } = resolveActor(params.user);
+  const currentQty = Math.max(1, Number(params.part.quantity) || 1);
+  const moveQty = Math.min(
+    currentQty,
+    Math.max(1, Math.floor(Number(params.affectedQuantity) || currentQty))
+  );
+  const isPartialSplit = moveQty < currentQty;
+
   const batch = writeBatch(db);
   const partRef = doc(db, 'inventory', params.part.id);
   const auditRef = doc(collection(db, 'audit_logs'));
@@ -233,15 +243,18 @@ export async function transitionPartStatus(params: {
   else if (params.newStatus === 'DAMAGED') action = 'MARKED_DAMAGED';
   else if (params.newStatus === 'PENDING_RETURN') action = 'MARKED_PENDING_RETURN';
 
-  const updateData: Record<string, any> = {
+  const statusFields: Record<string, any> = {
     status: params.newStatus,
     updatedAt: serverTimestamp(),
   };
 
   if (params.newStatus === 'BOUGHT') {
-    updateData['purchaseInfo.vendorName'] =
-      params.whereBought || params.part.purchaseInfo?.vendorName || 'Local Supplier';
-    updateData['purchaseInfo.purchasedAt'] = serverTimestamp();
+    statusFields.purchaseInfo = {
+      ...(params.part.purchaseInfo || {}),
+      vendorName:
+        params.whereBought || params.part.purchaseInfo?.vendorName || 'Local Supplier',
+      purchasedAt: serverTimestamp(),
+    };
   }
 
   if (params.newStatus === 'USED') {
@@ -250,7 +263,7 @@ export async function transitionPartStatus(params: {
     const resolvedTrailPlace =
       params.trailPlace?.trim() || params.part.purchaseInfo?.vendorAddress || 'Workshop';
 
-    updateData.usageInfo = {
+    statusFields.usageInfo = {
       usedAt: serverTimestamp(),
       trailDate: resolvedTrailDate,
       trailPlace: resolvedTrailPlace,
@@ -259,26 +272,62 @@ export async function transitionPartStatus(params: {
   }
 
   if (params.newStatus === 'DAMAGED') {
-    updateData.returnInfo = {
+    statusFields.returnInfo = {
       flaggedAt: serverTimestamp(),
       reason: 'UNUSABLE',
-      notes: params.notes?.trim() || 'Flagged as DAMAGED / UNUSABLE',
+      notes: params.notes?.trim() || `Flagged ${moveQty} unit(s) as DAMAGED / UNUSABLE`,
     };
   }
 
   if (params.newStatus === 'PENDING_RETURN') {
-    updateData.returnInfo = {
+    statusFields.returnInfo = {
       flaggedAt: serverTimestamp(),
       reason: 'PENDING_RETURN',
-      notes: params.notes?.trim() || 'Flagged for supplier return',
+      notes: params.notes?.trim() || `Flagged ${moveQty} unit(s) for supplier return`,
     };
   }
 
-  batch.update(partRef, updateData);
+  let targetPartId = params.part.id;
+
+  if (isPartialSplit) {
+    // 1. Keep remaining healthy units in the original record
+    batch.update(partRef, {
+      quantity: currentQty - moveQty,
+      updatedAt: serverTimestamp(),
+    });
+
+    // 2. Create a dedicated inventory record for the affected subset
+    const splitRef = doc(collection(db, 'inventory'));
+    targetPartId = splitRef.id;
+
+    const { id: _ignoredId, ...clonedBase } = params.part;
+    batch.set(splitRef, {
+      ...clonedBase,
+      ...statusFields,
+      quantity: moveQty,
+      createdAt: serverTimestamp(),
+    });
+  } else {
+    // Update the entire record in-place
+    const inPlaceUpdate: Record<string, any> = {
+      status: params.newStatus,
+      updatedAt: serverTimestamp(),
+    };
+    if (params.newStatus === 'BOUGHT') {
+      inPlaceUpdate['purchaseInfo.vendorName'] =
+        params.whereBought || params.part.purchaseInfo?.vendorName || 'Local Supplier';
+      inPlaceUpdate['purchaseInfo.purchasedAt'] = serverTimestamp();
+    }
+    if (statusFields.usageInfo) inPlaceUpdate.usageInfo = statusFields.usageInfo;
+    if (statusFields.returnInfo) inPlaceUpdate.returnInfo = statusFields.returnInfo;
+
+    batch.update(partRef, inPlaceUpdate);
+  }
 
   const vehicleSummary = `${params.part.vehicle?.year || ''} ${params.part.vehicle?.make || ''} ${params.part.vehicle?.model || ''
     }`.trim();
 
+  const qtyPrefix = `[${moveQty} of ${currentQty} unit(s)] `;
   const trailSuffix =
     params.newStatus === 'USED'
       ? ` [Trail Date: ${params.trailDate?.trim() || new Date().toISOString().slice(0, 10)} | Place: ${params.trailPlace?.trim() || 'Unspecified'
@@ -290,7 +339,7 @@ export async function transitionPartStatus(params: {
           : '';
 
   batch.set(auditRef, {
-    partId: params.part.id,
+    partId: targetPartId,
     userId: uid,
     actorEmail: email,
     action,
@@ -302,7 +351,9 @@ export async function transitionPartStatus(params: {
       partNumber: params.part.partDetails?.partNumber || '',
       vehicleSummary,
       notes:
-        (params.notes?.trim() || `Status updated to ${params.newStatus}`) + trailSuffix,
+        qtyPrefix +
+        (params.notes?.trim() || `Status updated to ${params.newStatus}`) +
+        trailSuffix,
     },
   });
 

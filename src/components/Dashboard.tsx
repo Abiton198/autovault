@@ -99,6 +99,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
     };
   }, [user]);
 
+  // stats cards
   const usableStockUnits = inventory
     .filter((i) => i.status === 'BOUGHT' || i.status === 'SELECTED')
     .reduce((sum, i) => sum + (i.quantity || 0), 0);

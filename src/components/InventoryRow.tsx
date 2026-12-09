@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -28,9 +28,8 @@ interface InventoryRowProps {
 /**
  * Collapsible inventory row keeping list views compact.
  * Supports:
- * - Marking as USED with Trail Date, Trail Place, and recorded serverTimestamp()
- * - Marking as DAMAGED with a prominent red UNUSABLE flag
- * - Marking as PENDING_RETURN with a Pending Return flag
+ * - Selecting exact number of units to mark USED, DAMAGED (UNUSABLE), or PENDING_RETURN
+ * - Recording Trail Date, Trail Place, and Firestore serverTimestamp()
  */
 export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
   const [expanded, setExpanded] = useState(false);
@@ -38,7 +37,17 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
   const [usageNotes, setUsageNotes] = useState('');
   const [trailDate, setTrailDate] = useState(new Date().toISOString().slice(0, 10));
   const [trailPlace, setTrailPlace] = useState(item?.purchaseInfo?.vendorAddress || '');
+  const [affectedQty, setAffectedQty] = useState<number>(1);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const quantity = typeof item?.quantity === 'number' ? item.quantity : 0;
+
+  useEffect(() => {
+    setAffectedQty((prev) => {
+      if (quantity <= 0) return 1;
+      return Math.min(Math.max(1, prev), quantity);
+    });
+  }, [quantity]);
 
   if (!item) {
     return null;
@@ -55,7 +64,6 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
   const visualType = partDetails.visualType || category;
   const priceLabel = partDetails.estimatedPrice || 'Price N/A';
   const storageGuide = partDetails.storageGuide || 'No storage guide recorded.';
-  const quantity = typeof item.quantity === 'number' ? item.quantity : 0;
   const status: PartStatus = item.status || 'SELECTED';
 
   const vehicleSummary =
@@ -84,19 +92,21 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
   const handleTransition = async (newStatus: PartStatus) => {
     setBusy(true);
     setActionError(null);
+    const unitsToMove = Math.min(Math.max(1, affectedQty), Math.max(1, quantity));
+
     try {
       await transitionPartStatus({
         user,
         part: item,
         newStatus,
+        affectedQuantity: unitsToMove,
         whereBought: purchaseInfo.vendorName || 'Unspecified Store',
         notes: usageNotes,
         trailDate: newStatus === 'USED' ? trailDate : undefined,
         trailPlace: newStatus === 'USED' ? trailPlace : undefined,
       });
-      if (newStatus === 'USED') {
-        setUsageNotes('');
-      }
+      setUsageNotes('');
+      setAffectedQty(1);
     } catch (err: any) {
       setActionError(err?.message || `Failed to update status to ${newStatus}.`);
     } finally {
@@ -143,12 +153,12 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
               </span>
               {status === 'DAMAGED' && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded bg-rose-600 text-white uppercase tracking-wide">
-                  <Ban className="w-3 h-3" /> UNUSABLE
+                  <Ban className="w-3 h-3" /> UNUSABLE ({quantity})
                 </span>
               )}
               {status === 'PENDING_RETURN' && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 uppercase tracking-wide">
-                  <RotateCcw className="w-3 h-3" /> PENDING RETURN
+                  <RotateCcw className="w-3 h-3" /> PENDING RETURN ({quantity})
                 </span>
               )}
               {partDetails.brand && (
@@ -272,25 +282,53 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
 
               {status === 'DAMAGED' && (
                 <p className="text-rose-400 font-bold pt-1">
-                  FLAGGED: UNUSABLE — Excluded from usable stock
+                  FLAGGED: UNUSABLE ({quantity} unit{quantity === 1 ? '' : 's'}) — Excluded from
+                  usable stock
                 </p>
               )}
 
               {status === 'PENDING_RETURN' && (
                 <p className="text-amber-300 font-bold pt-1">
-                  FLAGGED: PENDING RETURN to supplier
+                  FLAGGED: PENDING RETURN ({quantity} unit{quantity === 1 ? '' : 's'})
                 </p>
               )}
             </div>
           </div>
 
-          {/* Trail Details Form (For Marking USED) */}
-          {status !== 'USED' && (
+          {/* Trail Details & Partial Quantity Status Actions */}
+          {status !== 'USED' && quantity > 0 && (
             <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-              <p className="text-xs font-bold text-slate-300">
-                Trail / Usage Details & Status Actions
-              </p>
-              <div className="grid sm:grid-cols-3 gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-300">
+                  Update Status & Trail / Defect Details
+                </p>
+                {quantity > 1 && (
+                  <span className="text-[11px] text-amber-300">
+                    Tip: Select <strong>1</strong> to flag only one damaged/returned unit and keep{' '}
+                    <strong>{quantity - 1}</strong> in usable stock.
+                  </span>
+                )}
+              </div>
+
+              <div className="grid sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Units Affected (of {quantity})
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={quantity}
+                    value={affectedQty}
+                    onChange={(e) =>
+                      setAffectedQty(
+                        Math.min(quantity, Math.max(1, parseInt(e.target.value, 10) || 1))
+                      )
+                    }
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-xs font-bold text-amber-300 focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">Trail Date</label>
                   <input
@@ -300,16 +338,20 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
                     className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:border-amber-500 focus:outline-none"
                   />
                 </div>
+
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Trail Place / Location</label>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Trail Place / Location
+                  </label>
                   <input
                     type="text"
                     value={trailPlace}
                     onChange={(e) => setTrailPlace(e.target.value)}
-                    placeholder="e.g. Gqeberha Workshop / Route N2"
+                    placeholder="e.g. Gqeberha Workshop"
                     className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:border-amber-500 focus:outline-none"
                   />
                 </div>
+
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">
                     Notes (Trail / Damage / Return)
@@ -318,7 +360,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
                     type="text"
                     value={usageNotes}
                     onChange={(e) => setUsageNotes(e.target.value)}
-                    placeholder="Odometer, defect, or return reason..."
+                    placeholder="Defect, odometer, or return reason..."
                     className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:border-amber-500 focus:outline-none"
                   />
                 </div>
@@ -333,7 +375,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
                     className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5"
                   >
                     <ShoppingBag className="w-3.5 h-3.5" />
-                    Mark as Bought
+                    Mark {affectedQty} Bought
                   </button>
                 )}
 
@@ -344,28 +386,32 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
                   className="px-3.5 py-2 rounded-lg bg-violet-500 hover:bg-violet-400 text-slate-950 font-bold text-xs flex items-center gap-1.5"
                 >
                   <Wrench className="w-3.5 h-3.5" />
-                  Mark Used (Record Trail + Timestamp)
+                  Mark {affectedQty} Used (Trail + Timestamp)
                 </button>
 
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleTransition('PENDING_RETURN')}
-                  className="px-3.5 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold text-xs flex items-center gap-1.5"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Flag Pending Return
-                </button>
+                {status !== 'PENDING_RETURN' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleTransition('PENDING_RETURN')}
+                    className="px-3.5 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold text-xs flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Flag {affectedQty} Pending Return
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleTransition('DAMAGED')}
-                  className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5"
-                >
-                  <Ban className="w-3.5 h-3.5" />
-                  Mark Damaged (Unusable)
-                </button>
+                {status !== 'DAMAGED' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleTransition('DAMAGED')}
+                    className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    Flag {affectedQty} Damaged (Unusable)
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -373,7 +419,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
           {/* Stock Quantity Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
             <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400">Stock Quantity:</span>
+              <span className="text-xs text-slate-400">Adjust Total Stock Quantity:</span>
               <button
                 type="button"
                 disabled={busy || quantity <= 0}

@@ -171,8 +171,13 @@ export const LandingHero: React.FC<LandingHeroProps> = ({ onOpenAuth }) => {
         </div>
       </main>
 
-      <footer className="relative z-10 border-t border-slate-800/70 py-5 text-center text-xs text-slate-500">
-        AutoVault AI • Built for Real-Time Firebase & Netlify Serverless Deployment
+      <footer className="relative z-10 border-t border-slate-800/70 py-5 text-center text-xs text-slate-500 space-y-1">
+        <p>
+          &copy; {new Date().getFullYear()} Nextgen Skills Development. All rights reserved.
+        </p>
+        <p className="text-slate-600">
+          AutoVault AI • Built for Real-Time Workshop Management
+        </p>
       </footer>
     </div>
   );
