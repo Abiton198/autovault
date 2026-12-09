@@ -78,7 +78,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onClose }) => {
               {isRegister ? 'Create Technician Account' : 'Sign In to AutoVault AI'}
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              First registered account is automatically provisioned as System Admin.
+              Admins are securely registered at backend server! Call or Sms System Admin
             </p>
           </div>
           <button
