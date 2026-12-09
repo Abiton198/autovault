@@ -100,7 +100,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
         part: item,
         newStatus,
         affectedQuantity: unitsToMove,
-        whereBought: purchaseInfo.vendorName || 'Unspecified Store',
+        whereBought: purchaseInfo?.vendorName || 'Unspecified Store',
         notes: usageNotes,
         trailDate: newStatus === 'USED' ? trailDate : undefined,
         trailPlace: newStatus === 'USED' ? trailPlace : undefined,
@@ -126,7 +126,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
     }
   };
 
-  const websiteHref = purchaseInfo.vendorWebsite
+  const websiteHref = purchaseInfo?.vendorWebsite
     ? purchaseInfo.vendorWebsite.startsWith('http')
       ? purchaseInfo.vendorWebsite
       : `https://${purchaseInfo.vendorWebsite}`
@@ -168,7 +168,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
               )}
             </div>
             <p className="text-xs text-slate-400 truncate mt-0.5">
-              {vehicleSummary} • {purchaseInfo.vendorName || 'No store assigned'}
+              {vehicleSummary} • {purchaseInfo?.vendorName || 'No store assigned'}
               {status === 'USED' && (usageInfo?.trailDate || usageInfo?.trailPlace)
                 ? ` • Trail: ${usageInfo?.trailDate || 'N/A'} @ ${usageInfo?.trailPlace || 'N/A'}`
                 : ''}
@@ -225,12 +225,12 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
                 <MapPin className="w-3.5 h-3.5 text-sky-400" /> Supplier & Purchase Info
               </p>
               <p className="text-sm font-bold text-white">
-                {purchaseInfo.vendorName || 'Unspecified'}
+                {purchaseInfo?.vendorName || 'Unspecified'}
               </p>
-              {purchaseInfo.vendorAddress && (
+              {purchaseInfo?.vendorAddress && (
                 <p className="text-slate-400">{purchaseInfo.vendorAddress}</p>
               )}
-              {purchaseInfo.vendorPhone && (
+              {purchaseInfo?.vendorPhone && (
                 <a
                   href={`tel:${purchaseInfo.vendorPhone}`}
                   className="text-sky-400 hover:underline flex items-center gap-1"
@@ -250,7 +250,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
               )}
               <p className="text-slate-400 flex items-center gap-1">
                 <Calendar className="w-3 h-3" /> Recorded:{' '}
-                {formatDate(item.updatedAt || purchaseInfo.purchasedAt || item.createdAt)}
+                {formatDate(item.updatedAt || purchaseInfo?.purchasedAt || item.createdAt)}
               </p>
             </div>
 
