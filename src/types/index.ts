@@ -2,12 +2,12 @@ import { Timestamp } from 'firebase/firestore';
 
 export type UserRole = 'ADMIN' | 'TECHNICIAN';
 export type UserStatus = 'PENDING' | 'ACTIVE' | 'SUSPENDED' | 'DELETED';
-export type PartStatus = 'SELECTED' | 'BOUGHT' | 'USED';
+export type PartStatus = 'SELECTED' | 'BOUGHT' | 'USED' | 'DAMAGED' | 'PENDING_RETURN';
 
 export interface AppUser {
   uid: string;
   email: string;
-  displayName: string;
+  name: string;
   photoURL?: string;
   role: UserRole;
   status: UserStatus;
@@ -49,15 +49,27 @@ export interface AISearchPartResult {
   supplierOptions: SupplierOption[];
 }
 
+export type AuditAction =
+  | 'AI_SEARCH_SELECTED'
+  | 'MANUAL_STOCK_ADDED'
+  | 'MARKED_BOUGHT'
+  | 'MARKED_USED'
+  | 'MARKED_DAMAGED'
+  | 'MARKED_PENDING_RETURN'
+  | 'QUANTITY_ADJUSTED'
+  | 'VEHICLE_ADDED'
+  | 'VEHICLE_REMOVED'
+  | 'USER_STATUS_CHANGED';
+
 export interface InventoryPart {
   id: string;
   userId: string;
   userEmail?: string;
   vehicle: {
-    id?: string;
+    id: string;
     make: string;
     model: string;
-    year: number;
+    year: number | string;
     engineOrTrim?: string;
     vinOrPlate?: string;
   };
@@ -74,32 +86,27 @@ export interface InventoryPart {
   status: PartStatus;
   quantity: number;
   purchaseInfo?: {
-    vendorName: string;
+    vendorName?: string;
     vendorAddress?: string;
     vendorPhone?: string;
     vendorWebsite?: string;
     distanceKm?: number;
-    purchasedAt?: Timestamp | any;
-    receiptReference?: string;
+    purchasedAt?: any;
   };
   usageInfo?: {
-    usedAt?: Timestamp | any;
-    odometerReading?: number;
+    usedAt?: any;
+    trailDate?: string;
+    trailPlace?: string;
     notes?: string;
   };
-  createdAt?: Timestamp | any;
-  updatedAt?: Timestamp | any;
+  returnInfo?: {
+    flaggedAt?: any;
+    reason?: string;
+    notes?: string;
+  };
+  createdAt?: any;
+  updatedAt?: any;
 }
-
-export type AuditAction =
-  | 'AI_SEARCH_SELECTED'
-  | 'INVENTORY_CHECKED'
-  | 'MARKED_BOUGHT'
-  | 'MARKED_USED'
-  | 'QUANTITY_ADJUSTED'
-  | 'VEHICLE_ADDED'
-  | 'VEHICLE_REMOVED'
-  | 'USER_STATUS_CHANGED';
 
 export interface AuditLog {
   id: string;

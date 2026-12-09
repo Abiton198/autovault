@@ -8,11 +8,15 @@ import {
   Minus,
   MapPin,
   Phone,
+  Globe,
   Calendar,
   Car,
   ShieldAlert,
+  AlertCircle,
+  RotateCcw,
+  Ban,
 } from 'lucide-react';
-import { AppUser, InventoryPart } from '../types';
+import { AppUser, InventoryPart, PartStatus } from '../types';
 import { adjustPartQuantity, transitionPartStatus } from '../services/inventoryService';
 import { PartVisualSvg } from './PartVisualSvg';
 
@@ -23,35 +27,78 @@ interface InventoryRowProps {
 
 /**
  * Collapsible inventory row keeping list views compact.
- * Expands on click to reveal part illustration, supplier details, storage guide, and status actions.
+ * Supports:
+ * - Marking as USED with Trail Date, Trail Place, and recorded serverTimestamp()
+ * - Marking as DAMAGED with a prominent red UNUSABLE flag
+ * - Marking as PENDING_RETURN with a Pending Return flag
  */
 export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [usageNotes, setUsageNotes] = useState('');
+  const [trailDate, setTrailDate] = useState(new Date().toISOString().slice(0, 10));
+  const [trailPlace, setTrailPlace] = useState(item?.purchaseInfo?.vendorAddress || '');
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const statusStyles: Record<string, string> = {
+  if (!item) {
+    return null;
+  }
+
+  const partDetails = item.partDetails || ({} as InventoryPart['partDetails']);
+  const vehicle = item.vehicle || ({} as InventoryPart['vehicle']);
+  const purchaseInfo = item.purchaseInfo || ({} as InventoryPart['purchaseInfo']);
+  const usageInfo = item.usageInfo;
+
+  const partName = partDetails.name?.trim() || 'Unnamed Part';
+  const partNumber = partDetails.partNumber?.trim() || 'OEM N/A';
+  const category = partDetails.category?.trim() || 'General';
+  const visualType = partDetails.visualType || category;
+  const priceLabel = partDetails.estimatedPrice || 'Price N/A';
+  const storageGuide = partDetails.storageGuide || 'No storage guide recorded.';
+  const quantity = typeof item.quantity === 'number' ? item.quantity : 0;
+  const status: PartStatus = item.status || 'SELECTED';
+
+  const vehicleSummary =
+    [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ') ||
+    'Unassigned Vehicle';
+
+  const statusStyles: Record<PartStatus, string> = {
     SELECTED: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
     BOUGHT: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-    USED: 'bg-slate-700/40 text-slate-300 border-slate-600/40',
+    USED: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+    DAMAGED: 'bg-rose-600/20 text-rose-300 border-rose-500/50',
+    PENDING_RETURN: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
   };
 
   const formatDate = (ts: any) => {
     if (!ts) return 'Pending timestamp';
-    if (ts.toDate) return ts.toDate().toLocaleDateString('en-ZA', { dateStyle: 'medium' });
-    return new Date(ts).toLocaleDateString();
+    if (typeof ts?.toDate === 'function') {
+      return ts.toDate().toLocaleString('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
+    }
+    const parsed = new Date(ts);
+    return Number.isNaN(parsed.getTime())
+      ? 'Pending timestamp'
+      : parsed.toLocaleString('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
   };
 
-  const handleTransition = async (newStatus: 'BOUGHT' | 'USED') => {
+  const handleTransition = async (newStatus: PartStatus) => {
     setBusy(true);
+    setActionError(null);
     try {
       await transitionPartStatus({
         user,
         part: item,
         newStatus,
-        whereBought: item.purchaseInfo?.vendorName,
-        notes: newStatus === 'USED' ? usageNotes : undefined,
+        whereBought: purchaseInfo.vendorName || 'Unspecified Store',
+        notes: usageNotes,
+        trailDate: newStatus === 'USED' ? trailDate : undefined,
+        trailPlace: newStatus === 'USED' ? trailPlace : undefined,
       });
+      if (newStatus === 'USED') {
+        setUsageNotes('');
+      }
+    } catch (err: any) {
+      setActionError(err?.message || `Failed to update status to ${newStatus}.`);
     } finally {
       setBusy(false);
     }
@@ -59,15 +106,27 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
 
   const handleQty = async (delta: number) => {
     setBusy(true);
+    setActionError(null);
     try {
       await adjustPartQuantity({ user, part: item, delta });
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to adjust stock quantity.');
     } finally {
       setBusy(false);
     }
   };
 
+  const websiteHref = purchaseInfo.vendorWebsite
+    ? purchaseInfo.vendorWebsite.startsWith('http')
+      ? purchaseInfo.vendorWebsite
+      : `https://${purchaseInfo.vendorWebsite}`
+    : '';
+
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden transition">
+    <div
+      className={`bg-slate-900 border rounded-xl overflow-hidden transition ${status === 'DAMAGED' ? 'border-rose-500/50' : 'border-slate-800'
+        }`}
+    >
       {/* Compact Header Row */}
       <button
         type="button"
@@ -75,39 +134,48 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
         className="w-full px-4 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-800/40 text-left transition"
       >
         <div className="flex items-center gap-3.5 min-w-0">
-          <PartVisualSvg
-            type={item.partDetails.visualType || item.partDetails.category}
-            className="w-10 h-10 shrink-0"
-          />
+          <PartVisualSvg type={visualType} className="w-10 h-10 shrink-0" />
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-sm text-white truncate">
-                {item.partDetails.name}
-              </span>
+              <span className="font-bold text-sm text-white truncate">{partName}</span>
               <span className="text-xs font-mono text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded">
-                {item.partDetails.partNumber}
+                {partNumber}
               </span>
+              {status === 'DAMAGED' && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded bg-rose-600 text-white uppercase tracking-wide">
+                  <Ban className="w-3 h-3" /> UNUSABLE
+                </span>
+              )}
+              {status === 'PENDING_RETURN' && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 uppercase tracking-wide">
+                  <RotateCcw className="w-3 h-3" /> PENDING RETURN
+                </span>
+              )}
+              {partDetails.brand && (
+                <span className="text-[11px] text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded">
+                  {partDetails.brand}
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-400 truncate mt-0.5">
-              {item.vehicle.year} {item.vehicle.make} {item.vehicle.model} •{' '}
-              {item.purchaseInfo?.vendorName || 'No store assigned'}
+              {vehicleSummary} • {purchaseInfo.vendorName || 'No store assigned'}
+              {status === 'USED' && (usageInfo?.trailDate || usageInfo?.trailPlace)
+                ? ` • Trail: ${usageInfo?.trailDate || 'N/A'} @ ${usageInfo?.trailPlace || 'N/A'}`
+                : ''}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          <span className="hidden sm:inline text-sm font-bold text-slate-200">
-            {item.partDetails.estimatedPrice}
-          </span>
+          <span className="hidden sm:inline text-sm font-bold text-slate-200">{priceLabel}</span>
           <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
-            Qty: {item.quantity}
+            Qty: {quantity}
           </span>
           <span
-            className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${
-              statusStyles[item.status]
-            }`}
+            className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${statusStyles[status] || statusStyles.SELECTED
+              }`}
           >
-            {item.status}
+            {status}
           </span>
           {expanded ? (
             <ChevronUp className="w-4 h-4 text-slate-400" />
@@ -120,20 +188,26 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
       {/* Collapsible Full Details Drawer */}
       {expanded && (
         <div className="px-5 py-4 bg-slate-950/70 border-t border-slate-800 space-y-4">
+          {actionError && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{actionError}</span>
+            </div>
+          )}
+
           <div className="grid md:grid-cols-3 gap-4 text-xs">
             <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5">
               <p className="text-slate-400 font-semibold uppercase flex items-center gap-1.5">
                 <Car className="w-3.5 h-3.5 text-amber-400" /> Vehicle Assignment
               </p>
-              <p className="text-sm font-bold text-white">
-                {item.vehicle.year} {item.vehicle.make} {item.vehicle.model}
-              </p>
-              {item.vehicle.engineOrTrim && (
-                <p className="text-slate-400">Trim/Engine: {item.vehicle.engineOrTrim}</p>
+              <p className="text-sm font-bold text-white">{vehicleSummary}</p>
+              {vehicle.engineOrTrim && (
+                <p className="text-slate-400">Trim/Engine: {vehicle.engineOrTrim}</p>
               )}
-              {item.vehicle.vinOrPlate && (
-                <p className="text-slate-400">Plate/VIN: {item.vehicle.vinOrPlate}</p>
+              {vehicle.vinOrPlate && (
+                <p className="text-slate-400">Plate/VIN: {vehicle.vinOrPlate}</p>
               )}
+              <p className="text-slate-400">Category: {category}</p>
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5">
@@ -141,46 +215,174 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
                 <MapPin className="w-3.5 h-3.5 text-sky-400" /> Supplier & Purchase Info
               </p>
               <p className="text-sm font-bold text-white">
-                {item.purchaseInfo?.vendorName || 'Unspecified'}
+                {purchaseInfo.vendorName || 'Unspecified'}
               </p>
-              {item.purchaseInfo?.vendorAddress && (
-                <p className="text-slate-400">{item.purchaseInfo.vendorAddress}</p>
+              {purchaseInfo.vendorAddress && (
+                <p className="text-slate-400">{purchaseInfo.vendorAddress}</p>
               )}
-              {item.purchaseInfo?.vendorPhone && (
-                <p className="text-sky-400 flex items-center gap-1">
-                  <Phone className="w-3 h-3" /> {item.purchaseInfo.vendorPhone}
-                </p>
+              {purchaseInfo.vendorPhone && (
+                <a
+                  href={`tel:${purchaseInfo.vendorPhone}`}
+                  className="text-sky-400 hover:underline flex items-center gap-1"
+                >
+                  <Phone className="w-3 h-3" /> {purchaseInfo.vendorPhone}
+                </a>
+              )}
+              {websiteHref && (
+                <a
+                  href={websiteHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-slate-300 hover:text-white hover:underline flex items-center gap-1"
+                >
+                  <Globe className="w-3 h-3" /> Supplier Website
+                </a>
               )}
               <p className="text-slate-400 flex items-center gap-1">
-                <Calendar className="w-3 h-3" /> Date:{' '}
-                {formatDate(item.purchaseInfo?.purchasedAt || item.createdAt)}
+                <Calendar className="w-3 h-3" /> Recorded:{' '}
+                {formatDate(item.updatedAt || purchaseInfo.purchasedAt || item.createdAt)}
               </p>
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5">
               <p className="text-slate-400 font-semibold uppercase flex items-center gap-1.5">
-                <ShieldAlert className="w-3.5 h-3.5 text-emerald-400" /> Storage & Handling Guide
+                <ShieldAlert className="w-3.5 h-3.5 text-emerald-400" /> Storage & Trail Record
               </p>
-              <p className="text-slate-300 leading-relaxed">{item.partDetails.storageGuide}</p>
-              <p className="text-amber-400 font-bold pt-1">
-                Unit Price: {item.partDetails.estimatedPrice}
-              </p>
+              <p className="text-slate-300 leading-relaxed">{storageGuide}</p>
+              <p className="text-amber-400 font-bold pt-1">Unit Price: {priceLabel}</p>
+
+              {status === 'USED' && (
+                <div className="pt-1.5 border-t border-slate-800 space-y-1 text-violet-200">
+                  <p>
+                    <strong>Trail Date:</strong> {usageInfo?.trailDate || 'N/A'}
+                  </p>
+                  <p>
+                    <strong>Trail Place:</strong> {usageInfo?.trailPlace || 'N/A'}
+                  </p>
+                  <p>
+                    <strong>Timestamp:</strong> {formatDate(usageInfo?.usedAt)}
+                  </p>
+                  {usageInfo?.notes && (
+                    <p className="text-slate-300">
+                      <strong>Notes:</strong> {usageInfo.notes}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {status === 'DAMAGED' && (
+                <p className="text-rose-400 font-bold pt-1">
+                  FLAGGED: UNUSABLE — Excluded from usable stock
+                </p>
+              )}
+
+              {status === 'PENDING_RETURN' && (
+                <p className="text-amber-300 font-bold pt-1">
+                  FLAGGED: PENDING RETURN to supplier
+                </p>
+              )}
             </div>
           </div>
 
-          {/* Interactive Controls */}
+          {/* Trail Details Form (For Marking USED) */}
+          {status !== 'USED' && (
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+              <p className="text-xs font-bold text-slate-300">
+                Trail / Usage Details & Status Actions
+              </p>
+              <div className="grid sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Trail Date</label>
+                  <input
+                    type="date"
+                    value={trailDate}
+                    onChange={(e) => setTrailDate(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Trail Place / Location</label>
+                  <input
+                    type="text"
+                    value={trailPlace}
+                    onChange={(e) => setTrailPlace(e.target.value)}
+                    placeholder="e.g. Gqeberha Workshop / Route N2"
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Notes (Trail / Damage / Return)
+                  </label>
+                  <input
+                    type="text"
+                    value={usageNotes}
+                    onChange={(e) => setUsageNotes(e.target.value)}
+                    placeholder="Odometer, defect, or return reason..."
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                {status === 'SELECTED' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleTransition('BOUGHT')}
+                    className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    Mark as Bought
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleTransition('USED')}
+                  className="px-3.5 py-2 rounded-lg bg-violet-500 hover:bg-violet-400 text-slate-950 font-bold text-xs flex items-center gap-1.5"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  Mark Used (Record Trail + Timestamp)
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleTransition('PENDING_RETURN')}
+                  className="px-3.5 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold text-xs flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Flag Pending Return
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleTransition('DAMAGED')}
+                  className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  Mark Damaged (Unusable)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Stock Quantity Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
             <div className="flex items-center gap-2">
               <span className="text-xs text-slate-400">Stock Quantity:</span>
               <button
                 type="button"
-                disabled={busy || item.quantity <= 0}
+                disabled={busy || quantity <= 0}
                 onClick={() => handleQty(-1)}
                 className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white disabled:opacity-40"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
-              <span className="text-sm font-bold text-white px-2">{item.quantity}</span>
+              <span className="text-sm font-bold text-white px-2">{quantity}</span>
               <button
                 type="button"
                 disabled={busy}
@@ -189,41 +391,6 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ user, item }) => {
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {item.status === 'SELECTED' && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleTransition('BOUGHT')}
-                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5"
-                >
-                  <ShoppingBag className="w-3.5 h-3.5" />
-                  Mark as Bought
-                </button>
-              )}
-
-              {item.status === 'BOUGHT' && (
-                <>
-                  <input
-                    type="text"
-                    value={usageNotes}
-                    onChange={(e) => setUsageNotes(e.target.value)}
-                    placeholder="Installation / odometer notes..."
-                    className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:border-amber-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleTransition('USED')}
-                    className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5"
-                  >
-                    <Wrench className="w-3.5 h-3.5" />
-                    Mark Installed / Used
-                  </button>
-                </>
-              )}
             </div>
           </div>
         </div>

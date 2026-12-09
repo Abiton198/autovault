@@ -51,10 +51,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
     const vehiclesQuery = isAdmin
       ? query(collection(db, 'vehicles'), orderBy('createdAt', 'desc'))
       : query(
-          collection(db, 'vehicles'),
-          where('userId', '==', user.uid),
-          orderBy('createdAt', 'desc')
-        );
+        collection(db, 'vehicles'),
+        where('userId', '==', user.uid),
+        orderBy('createdAt', 'desc')
+      );
     const unsubVehicles = onSnapshot(vehiclesQuery, (snap) => {
       setVehicles(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Vehicle)));
     });
@@ -63,10 +63,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
     const invQuery = isAdmin
       ? query(collection(db, 'inventory'), orderBy('updatedAt', 'desc'))
       : query(
-          collection(db, 'inventory'),
-          where('userId', '==', user.uid),
-          orderBy('updatedAt', 'desc')
-        );
+        collection(db, 'inventory'),
+        where('userId', '==', user.uid),
+        orderBy('updatedAt', 'desc')
+      );
     const unsubInv = onSnapshot(invQuery, (snap) => {
       setInventory(snap.docs.map((d) => ({ id: d.id, ...d.data() } as InventoryPart)));
     });
@@ -75,16 +75,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
     const auditQuery = isAdmin
       ? query(collection(db, 'audit_logs'), orderBy('timestamp', 'desc'))
       : query(
-          collection(db, 'audit_logs'),
-          where('userId', '==', user.uid),
-          orderBy('timestamp', 'desc')
-        );
+        collection(db, 'audit_logs'),
+        where('userId', '==', user.uid),
+        orderBy('timestamp', 'desc')
+      );
     const unsubAudit = onSnapshot(auditQuery, (snap) => {
       setAuditLogs(snap.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLog)));
     });
 
     // 4. Admin-only Users Governance Listener
-    let unsubUsers = () => {};
+    let unsubUsers = () => { };
     if (isAdmin) {
       unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
         setAllUsers(snap.docs.map((d) => d.data() as AppUser));
@@ -98,6 +98,22 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
       unsubUsers();
     };
   }, [user]);
+
+  const usableStockUnits = inventory
+    .filter((i) => i.status === 'BOUGHT' || i.status === 'SELECTED')
+    .reduce((sum, i) => sum + (i.quantity || 0), 0);
+
+  const usedTrailUnits = inventory
+    .filter((i) => i.status === 'USED')
+    .reduce((sum, i) => sum + (i.quantity || 0), 0);
+
+  const damagedUnusableUnits = inventory
+    .filter((i) => i.status === 'DAMAGED')
+    .reduce((sum, i) => sum + (i.quantity || 0), 0);
+
+  const pendingReturnUnits = inventory
+    .filter((i) => i.status === 'PENDING_RETURN')
+    .reduce((sum, i) => sum + (i.quantity || 0), 0);
 
   // Gate non-active accounts until Admin approves them
   if (user.status !== 'ACTIVE') {
@@ -142,7 +158,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
             <div>
               <h1 className="text-base font-extrabold text-white">AutoVault AI</h1>
               <p className="text-xs text-slate-400">
-                {user.displayName} •{' '}
+                {(user as any).name || user.displayName || user.email?.split('@')[0] || 'Operator'} •{' '}
                 <span className="text-amber-400 font-semibold">{user.role}</span>
               </p>
             </div>
@@ -158,28 +174,42 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
       </header>
 
       <main className="max-w-7xl mx-auto px-6 py-6 space-y-6">
-        {/* Live KPI Summary Strip */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-            <p className="text-xs text-slate-400">Registered Vehicles</p>
-            <p className="text-2xl font-extrabold text-white mt-1">{vehicles.length}</p>
+        {/* Unified Compact KPI Strip (Mobile-First) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-400 truncate">Vehicles</span>
+            <span className="text-base font-extrabold text-white">{vehicles.length}</span>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-            <p className="text-xs text-slate-400">Parts In Stock</p>
-            <p className="text-2xl font-extrabold text-emerald-400 mt-1">
-              {inventory
-                .filter((i) => i.status !== 'USED')
-                .reduce((sum, i) => sum + i.quantity, 0)}
-            </p>
+
+          <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-400 truncate">Usable Stock</span>
+            <span className="text-base font-extrabold text-emerald-400">{usableStockUnits}</span>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-            <p className="text-xs text-slate-400">Immutable Audit Events</p>
-            <p className="text-2xl font-extrabold text-amber-400 mt-1">{auditLogs.length}</p>
+
+          <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-400 truncate">Used / Trail</span>
+            <span className="text-base font-extrabold text-violet-400">{usedTrailUnits}</span>
           </div>
+
+          <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-rose-500/30 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-rose-300 truncate">Unusable</span>
+            <span className="text-base font-extrabold text-rose-500">{damagedUnusableUnits}</span>
+          </div>
+
+          <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-amber-500/30 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-amber-300 truncate">Returns</span>
+            <span className="text-base font-extrabold text-amber-400">{pendingReturnUnits}</span>
+          </div>
+
+          <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-400 truncate">Audit Logs</span>
+            <span className="text-base font-extrabold text-sky-400">{auditLogs.length}</span>
+          </div>
+
           {user.role === 'ADMIN' && (
-            <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-              <p className="text-xs text-slate-400">Pending User Approvals</p>
-              <p className="text-2xl font-extrabold text-sky-400 mt-1">{pendingUserCount}</p>
+            <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
+              <span className="text-[11px] text-slate-400 truncate">Pending Users</span>
+              <span className="text-base font-extrabold text-amber-300">{pendingUserCount}</span>
             </div>
           )}
         </div>
@@ -188,44 +218,40 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
         <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
           <button
             onClick={() => setActiveTab('finder')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
-              activeTab === 'finder'
-                ? 'bg-amber-500 text-slate-950'
-                : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-            }`}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${activeTab === 'finder'
+              ? 'bg-amber-500 text-slate-950'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
           >
             <Search className="w-4 h-4" /> AI Part & Supplier Finder
           </button>
 
           <button
             onClick={() => setActiveTab('inventory')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
-              activeTab === 'inventory'
-                ? 'bg-amber-500 text-slate-950'
-                : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-            }`}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${activeTab === 'inventory'
+              ? 'bg-amber-500 text-slate-950'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
           >
             <Package className="w-4 h-4" /> Inventory ({inventory.length})
           </button>
 
           <button
             onClick={() => setActiveTab('vehicles')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
-              activeTab === 'vehicles'
-                ? 'bg-amber-500 text-slate-950'
-                : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-            }`}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${activeTab === 'vehicles'
+              ? 'bg-amber-500 text-slate-950'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
           >
             <Car className="w-4 h-4" /> Vehicles ({vehicles.length})
           </button>
 
           <button
             onClick={() => setActiveTab('audit')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
-              activeTab === 'audit'
-                ? 'bg-amber-500 text-slate-950'
-                : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-            }`}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${activeTab === 'audit'
+              ? 'bg-amber-500 text-slate-950'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
           >
             <ShieldCheck className="w-4 h-4" /> Audit Trail ({auditLogs.length})
           </button>
@@ -233,11 +259,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
           {user.role === 'ADMIN' && (
             <button
               onClick={() => setActiveTab('users')}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
-                activeTab === 'users'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-              }`}
+              className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${activeTab === 'users'
+                ? 'bg-amber-500 text-slate-950'
+                : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+                }`}
             >
               <Users className="w-4 h-4" /> Users ({allUsers.length})
               {pendingUserCount > 0 && (
@@ -258,7 +283,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user }) => {
             onSwitchToVehicles={() => setActiveTab('vehicles')}
           />
         )}
-        {activeTab === 'inventory' && <InventoryListTab user={user} inventory={inventory} />}
+        {activeTab === 'inventory' && <InventoryListTab user={user} inventory={inventory} vehicles={vehicles} />}
         {activeTab === 'vehicles' && <VehicleGarageTab user={user} vehicles={vehicles} />}
         {activeTab === 'audit' && <AuditTrailTab logs={auditLogs} />}
         {activeTab === 'users' && user.role === 'ADMIN' && (

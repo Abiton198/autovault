@@ -4,7 +4,7 @@ import {
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { db } from '../firebase/config';
+import { auth, db } from '../firebase/config';
 import {
   AISearchPartResult,
   AppUser,
@@ -14,6 +14,124 @@ import {
   SupplierOption,
   Vehicle,
 } from '../types';
+
+function resolveActor(user?: AppUser) {
+  const uid = user?.uid || auth.currentUser?.uid;
+  const email = user?.email || auth.currentUser?.email || '';
+  if (!uid) {
+    throw new Error('Cannot record audit trail: missing authenticated user ID.');
+  }
+  return { uid, email };
+}
+
+/**
+ * Admin-only: Manually adds existing physical inventory items with full details
+ * and atomically appends an immutable record to `audit_logs`.
+ */
+export async function addManualInventoryItem(params: {
+  user: AppUser;
+  vehicle: Vehicle;
+  partDetails: {
+    name: string;
+    partNumber: string;
+    brand?: string;
+    category: string;
+    visualType?: string;
+    estimatedPrice: string;
+    numericPrice: number;
+    storageGuide: string;
+  };
+  status: PartStatus;
+  quantity: number;
+  purchaseInfo: {
+    vendorName: string;
+    vendorAddress?: string;
+    vendorPhone?: string;
+    vendorWebsite?: string;
+    distanceKm?: number;
+  };
+  notes?: string;
+}) {
+  if (params.user.role !== 'ADMIN') {
+    throw new Error('Only Administrators can manually add existing stock items.');
+  }
+
+  const { uid, email } = resolveActor(params.user);
+  const batch = writeBatch(db);
+  const partRef = doc(collection(db, 'inventory'));
+  const auditRef = doc(collection(db, 'audit_logs'));
+
+  const vehicleSummary = `${params.vehicle.year} ${params.vehicle.make} ${params.vehicle.model}`;
+  const vendorName = params.purchaseInfo.vendorName.trim() || 'Existing Workshop Stock';
+
+  const payload: Record<string, any> = {
+    userId: uid,
+    userEmail: email,
+    vehicle: {
+      id: params.vehicle.id || '',
+      make: params.vehicle.make,
+      model: params.vehicle.model,
+      year: params.vehicle.year,
+      engineOrTrim: params.vehicle.engineOrTrim || '',
+      vinOrPlate: params.vehicle.vinOrPlate || '',
+    },
+    partDetails: {
+      name: params.partDetails.name.trim(),
+      partNumber: params.partDetails.partNumber.trim(),
+      brand: (params.partDetails.brand || '').trim(),
+      category: params.partDetails.category.trim() || 'General',
+      visualType: params.partDetails.visualType || 'general',
+      estimatedPrice:
+        params.partDetails.estimatedPrice.trim() || `R ${(params.partDetails.numericPrice || 0).toFixed(2)}`,
+      numericPrice: Number(params.partDetails.numericPrice) || 0,
+      storageGuide:
+        params.partDetails.storageGuide.trim() || 'Keep sealed in original box in a dry shelf location.',
+    },
+    status: params.status,
+    quantity: Math.max(1, Number(params.quantity) || 1),
+    purchaseInfo: {
+      vendorName,
+      vendorAddress: (params.purchaseInfo.vendorAddress || '').trim(),
+      vendorPhone: (params.purchaseInfo.vendorPhone || '').trim(),
+      vendorWebsite: (params.purchaseInfo.vendorWebsite || '').trim(),
+      distanceKm: Number(params.purchaseInfo.distanceKm) || 0,
+      ...(params.status === 'BOUGHT' || params.status === 'USED'
+        ? { purchasedAt: serverTimestamp() }
+        : {}),
+    },
+    ...(params.status === 'USED'
+      ? {
+        usageInfo: {
+          usedAt: serverTimestamp(),
+          notes: params.notes?.trim() || 'Recorded as already installed/used',
+        },
+      }
+      : {}),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  batch.set(partRef, payload);
+
+  batch.set(auditRef, {
+    partId: partRef.id,
+    userId: uid,
+    actorEmail: email,
+    action: 'MANUAL_STOCK_ADDED' as AuditAction,
+    newStatus: params.status,
+    timestamp: serverTimestamp(),
+    metadata: {
+      whereBought: vendorName,
+      partNumber: payload.partDetails.partNumber,
+      vehicleSummary,
+      notes:
+        params.notes?.trim() ||
+        `Admin manually recorded ${payload.quantity}x ${payload.partDetails.name} (${payload.partDetails.partNumber}) from ${vendorName}`,
+    },
+  });
+
+  await batch.commit();
+}
 
 /**
  * Saves a selected AI-discovered part + chosen local supplier into Firestore `inventory`
@@ -27,17 +145,20 @@ export async function saveSelectedPartToInventory(params: {
   initialStatus: 'SELECTED' | 'BOUGHT';
   quantity?: number;
 }) {
+  const { uid, email } = resolveActor(params.user);
   const batch = writeBatch(db);
   const partRef = doc(collection(db, 'inventory'));
   const auditRef = doc(collection(db, 'audit_logs'));
 
   const vehicleSummary = `${params.vehicle.year} ${params.vehicle.make} ${params.vehicle.model}`;
+  const vendorName = `${params.supplier.storeName}${params.supplier.branch ? ` (${params.supplier.branch})` : ''
+    }`;
 
   const payload: Record<string, any> = {
-    userId: params.user.uid,
-    userEmail: params.user.email,
+    userId: uid,
+    userEmail: email,
     vehicle: {
-      id: params.vehicle.id,
+      id: params.vehicle.id || '',
       make: params.vehicle.make,
       model: params.vehicle.model,
       year: params.vehicle.year,
@@ -57,11 +178,11 @@ export async function saveSelectedPartToInventory(params: {
     status: params.initialStatus,
     quantity: params.quantity || 1,
     purchaseInfo: {
-      vendorName: `${params.supplier.storeName}${params.supplier.branch ? ` (${params.supplier.branch})` : ''}`,
-      vendorAddress: params.supplier.address,
-      vendorPhone: params.supplier.phone,
+      vendorName,
+      vendorAddress: params.supplier.address || '',
+      vendorPhone: params.supplier.phone || '',
       vendorWebsite: params.supplier.website || '',
-      distanceKm: params.supplier.estimatedDistanceKm,
+      distanceKm: params.supplier.estimatedDistanceKm ?? 0,
       ...(params.initialStatus === 'BOUGHT' ? { purchasedAt: serverTimestamp() } : {}),
     },
     createdAt: serverTimestamp(),
@@ -72,16 +193,16 @@ export async function saveSelectedPartToInventory(params: {
 
   batch.set(auditRef, {
     partId: partRef.id,
-    userId: params.user.uid,
-    actorEmail: params.user.email,
+    userId: uid,
+    actorEmail: email,
     action: params.initialStatus === 'BOUGHT' ? 'MARKED_BOUGHT' : 'AI_SEARCH_SELECTED',
     newStatus: params.initialStatus,
     timestamp: serverTimestamp(),
     metadata: {
-      whereBought: payload.purchaseInfo.vendorName,
+      whereBought: vendorName,
       partNumber: params.part.partNumber,
       vehicleSummary,
-      notes: `Selected ${params.part.name} (${params.part.partNumber}) from ${payload.purchaseInfo.vendorName} (${params.supplier.estimatedDistanceKm} km)`,
+      notes: `Selected ${params.part.name} (${params.part.partNumber}) from ${vendorName} (${params.supplier.estimatedDistanceKm ?? 0} km)`,
     },
   });
 
@@ -89,8 +210,8 @@ export async function saveSelectedPartToInventory(params: {
 }
 
 /**
- * Transitions an inventory item's lifecycle status (SELECTED -> BOUGHT -> USED)
- * and atomically appends to `audit_logs`.
+ * Transitions an inventory item's lifecycle status (BOUGHT -> USED, or to DAMAGED / PENDING_RETURN)
+ * with optional trail details (date & place) and atomically appends to `audit_logs`.
  */
 export async function transitionPartStatus(params: {
   user: AppUser;
@@ -98,13 +219,19 @@ export async function transitionPartStatus(params: {
   newStatus: PartStatus;
   whereBought?: string;
   notes?: string;
+  trailDate?: string;
+  trailPlace?: string;
 }) {
+  const { uid, email } = resolveActor(params.user);
   const batch = writeBatch(db);
   const partRef = doc(db, 'inventory', params.part.id);
   const auditRef = doc(collection(db, 'audit_logs'));
 
-  const action: AuditAction =
-    params.newStatus === 'BOUGHT' ? 'MARKED_BOUGHT' : 'MARKED_USED';
+  let action: AuditAction = 'MARKED_USED';
+  if (params.newStatus === 'BOUGHT') action = 'MARKED_BOUGHT';
+  else if (params.newStatus === 'USED') action = 'MARKED_USED';
+  else if (params.newStatus === 'DAMAGED') action = 'MARKED_DAMAGED';
+  else if (params.newStatus === 'PENDING_RETURN') action = 'MARKED_PENDING_RETURN';
 
   const updateData: Record<string, any> = {
     status: params.newStatus,
@@ -118,27 +245,64 @@ export async function transitionPartStatus(params: {
   }
 
   if (params.newStatus === 'USED') {
+    const resolvedTrailDate =
+      params.trailDate?.trim() || new Date().toISOString().slice(0, 10);
+    const resolvedTrailPlace =
+      params.trailPlace?.trim() || params.part.purchaseInfo?.vendorAddress || 'Workshop';
+
     updateData.usageInfo = {
       usedAt: serverTimestamp(),
-      notes: params.notes || 'Installed on vehicle',
+      trailDate: resolvedTrailDate,
+      trailPlace: resolvedTrailPlace,
+      notes: params.notes?.trim() || 'Installed / put into trail/use',
+    };
+  }
+
+  if (params.newStatus === 'DAMAGED') {
+    updateData.returnInfo = {
+      flaggedAt: serverTimestamp(),
+      reason: 'UNUSABLE',
+      notes: params.notes?.trim() || 'Flagged as DAMAGED / UNUSABLE',
+    };
+  }
+
+  if (params.newStatus === 'PENDING_RETURN') {
+    updateData.returnInfo = {
+      flaggedAt: serverTimestamp(),
+      reason: 'PENDING_RETURN',
+      notes: params.notes?.trim() || 'Flagged for supplier return',
     };
   }
 
   batch.update(partRef, updateData);
 
+  const vehicleSummary = `${params.part.vehicle?.year || ''} ${params.part.vehicle?.make || ''} ${params.part.vehicle?.model || ''
+    }`.trim();
+
+  const trailSuffix =
+    params.newStatus === 'USED'
+      ? ` [Trail Date: ${params.trailDate?.trim() || new Date().toISOString().slice(0, 10)} | Place: ${params.trailPlace?.trim() || 'Unspecified'
+      }]`
+      : params.newStatus === 'DAMAGED'
+        ? ' [FLAG: UNUSABLE]'
+        : params.newStatus === 'PENDING_RETURN'
+          ? ' [FLAG: PENDING RETURN]'
+          : '';
+
   batch.set(auditRef, {
     partId: params.part.id,
-    userId: params.user.uid,
-    actorEmail: params.user.email,
+    userId: uid,
+    actorEmail: email,
     action,
     previousStatus: params.part.status,
     newStatus: params.newStatus,
     timestamp: serverTimestamp(),
     metadata: {
       whereBought: params.whereBought || params.part.purchaseInfo?.vendorName || '',
-      partNumber: params.part.partDetails.partNumber,
-      vehicleSummary: `${params.part.vehicle.year} ${params.part.vehicle.make} ${params.part.vehicle.model}`,
-      notes: params.notes || `Updated status to ${params.newStatus}`,
+      partNumber: params.part.partDetails?.partNumber || '',
+      vehicleSummary,
+      notes:
+        (params.notes?.trim() || `Status updated to ${params.newStatus}`) + trailSuffix,
     },
   });
 
@@ -153,6 +317,7 @@ export async function adjustPartQuantity(params: {
   part: InventoryPart;
   delta: number;
 }) {
+  const { uid, email } = resolveActor(params.user);
   const nextQty = Math.max(0, params.part.quantity + params.delta);
   const batch = writeBatch(db);
   const partRef = doc(db, 'inventory', params.part.id);
@@ -165,15 +330,16 @@ export async function adjustPartQuantity(params: {
 
   batch.set(auditRef, {
     partId: params.part.id,
-    userId: params.user.uid,
-    actorEmail: params.user.email,
+    userId: uid,
+    actorEmail: email,
     action: 'QUANTITY_ADJUSTED',
     previousStatus: params.part.status,
     newStatus: params.part.status,
     timestamp: serverTimestamp(),
     metadata: {
-      partNumber: params.part.partDetails.partNumber,
-      vehicleSummary: `${params.part.vehicle.year} ${params.part.vehicle.make} ${params.part.vehicle.model}`,
+      partNumber: params.part.partDetails?.partNumber || '',
+      vehicleSummary: `${params.part.vehicle?.year || ''} ${params.part.vehicle?.make || ''} ${params.part.vehicle?.model || ''
+        }`.trim(),
       notes: `Quantity changed from ${params.part.quantity} to ${nextQty}`,
     },
   });
