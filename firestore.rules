@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && getUserData().status == 'ACTIVE';
+    }
+
+    function isAdmin() {
+      return isActiveUser() && getUserData().role == 'ADMIN';
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() && request.auth.uid == userId;
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /vehicles/{vehicleId} {
+      allow read: if isActiveUser() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isActiveUser() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    match /inventory/{partId} {
+      allow read: if isActiveUser() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update: if isActiveUser() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow read: if isActiveUser() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      // Strict immutability: nobody can edit or delete audit logs
+      allow update, delete: if false;
+    }
+  }
+}

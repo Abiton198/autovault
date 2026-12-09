@@ -1,0 +1,7 @@
+{
+  "name": "autovault-netlify-functions",
+  "version": "1.0.0",
+  "dependencies": {
+    "@google/genai": "^0.3.0"
+  }
+}
