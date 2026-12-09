@@ -1,7 +1,8 @@
 import { Handler } from '@netlify/functions';
 import { GoogleGenAI, Type } from '@google/genai';
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+
+const model = 'gemini-3.5-flash-lite'
 
 export const handler: Handler = async (event) => {
   if (event.httpMethod !== 'POST') {
@@ -14,6 +15,7 @@ export const handler: Handler = async (event) => {
       body: JSON.stringify({ error: 'Server missing GEMINI_API_KEY environment variable.' }),
     };
   }
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
   try {
     const body = JSON.parse(event.body || '{}');
@@ -36,7 +38,7 @@ export const handler: Handler = async (event) => {
     // MODE A: Google-Search-style live autocomplete suggestions for the selected vehicle
     if (mode === 'suggestions') {
       const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: model,
         contents: `Act like Google Search autocomplete for automotive parts.
 Vehicle: ${vehicle.year} ${vehicle.make} ${vehicle.model} (${vehicle.engineOrTrim || 'Standard'})
 User typing: "${query}"
@@ -94,7 +96,7 @@ Instructions:
 `;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: model,
       contents: prompt,
       config: {
         tools: [{ googleSearch: {} }],
