@@ -45,13 +45,13 @@ export const LandingHero: React.FC<LandingHeroProps> = ({ onOpenAuth }) => {
           </div>
         </div>
 
-        <button
+        {/* <button
           onClick={onOpenAuth}
           className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm flex items-center gap-2 transition shadow-lg shadow-amber-500/20"
         >
           Sign In / Register
           <ArrowRight className="w-4 h-4" />
-        </button>
+        </button> */}
       </header>
 
       {/* Main Hero Grid */}
