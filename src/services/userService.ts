@@ -29,11 +29,14 @@ export async function syncUserProfile(firebaseUser: User, customName?: string): 
   // Check if any users exist yet to bootstrap the first Admin
   const existingUsersSnap = await getDocs(query(collection(db, 'users'), limit(1)));
   const isFirstUser = existingUsersSnap.empty;
+  const resolvedName =
+    customName || firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Operator';
 
   const newUser: AppUser = {
     uid: firebaseUser.uid,
     email: firebaseUser.email || '',
-    displayName: customName || firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Operator',
+    name: resolvedName,
+    displayName: resolvedName,
     photoURL: firebaseUser.photoURL || '',
     role: isFirstUser ? 'ADMIN' : 'TECHNICIAN',
     status: isFirstUser ? 'ACTIVE' : 'PENDING',
