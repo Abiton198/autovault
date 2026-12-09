@@ -8,6 +8,7 @@ export interface AppUser {
   uid: string;
   email: string;
   name: string;
+  displayName?: string;
   photoURL?: string;
   role: UserRole;
   status: UserStatus;

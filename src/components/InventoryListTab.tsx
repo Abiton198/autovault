@@ -73,7 +73,7 @@ export const InventoryListTab: React.FC<InventoryListTabProps> = ({
         `${vehicle.year || ''} ${vehicle.make || ''} ${vehicle.model || ''}`
           .toLowerCase()
           .includes(q) ||
-        (purchaseInfo.vendorName || '').toLowerCase().includes(q);
+        (purchaseInfo?.vendorName || '').toLowerCase().includes(q);
       return matchesStatus && matchesText;
     });
   }, [inventory, statusFilter, textFilter]);
@@ -220,8 +220,8 @@ export const InventoryListTab: React.FC<InventoryListTabProps> = ({
               type="button"
               onClick={() => setStatusFilter(statusOption)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${statusFilter === statusOption
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                ? 'bg-amber-500 text-slate-950'
+                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
             >
               {statusOption}
