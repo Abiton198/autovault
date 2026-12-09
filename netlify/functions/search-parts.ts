@@ -17,14 +17,64 @@ export const handler: Handler = async (event) => {
 
   try {
     const body = JSON.parse(event.body || '{}');
+    const mode: 'suggestions' | 'suppliers' = body.mode || 'suppliers';
     const {
-      query,
+      query = '',
       vehicle,
       locationLabel,
       coords,
       previousVendors = [],
     } = body;
 
+    if (!vehicle?.make || !vehicle?.model) {
+      return {
+        statusCode: 400,
+        body: JSON.stringify({ error: 'Selected vehicle make and model are required.' }),
+      };
+    }
+
+    // MODE A: Google-Search-style live autocomplete suggestions for the selected vehicle
+    if (mode === 'suggestions') {
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: `Act like Google Search autocomplete for automotive parts.
+Vehicle: ${vehicle.year} ${vehicle.make} ${vehicle.model} (${vehicle.engineOrTrim || 'Standard'})
+User typing: "${query}"
+
+Use Google Search to return up to 7 realistic, vehicle-specific part names, assemblies, or OEM part numbers matching what the user is typing for this exact vehicle. Do not use generic boilerplate templates.`,
+        config: {
+          tools: [{ googleSearch: {} }],
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              suggestions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    label: { type: Type.STRING },
+                    partNumber: { type: Type.STRING },
+                    category: { type: Type.STRING },
+                  },
+                  required: ['label', 'category'],
+                },
+              },
+            },
+            required: ['suggestions'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(response.text || '{"suggestions":[]}');
+      return {
+        statusCode: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ suggestions: (parsed.suggestions || []).slice(0, 7) }),
+      };
+    }
+
+    // MODE B: Full part details + local supplier search
     const locationContext = coords
       ? `User GPS coordinates: Latitude ${coords.lat}, Longitude ${coords.lng} (Area: ${locationLabel || 'Local'})`
       : `User Location: ${locationLabel || 'Gqeberha, South Africa'}`;
@@ -38,16 +88,9 @@ Search the live web for real, purchasable automotive parts matching:
 - User's Previously Used Suppliers: ${previousVendors.length > 0 ? previousVendors.join(', ') : 'None yet'}
 
 Instructions:
-1. Identify the exact OEM and reputable aftermarket part numbers, specifications, category, and post-purchase storage/handling guidelines.
-2. Search for real automotive parts suppliers/retailers near the user's location (e.g. Midas, Goldwagen, AutoZone, Start My Car, Bosch Car Service, Alert Engine Parts, or local branches in that city/area).
-3. For each supplier option, provide:
-   - Supplier store name & specific branch
-   - Full street address
-   - Contact phone number and website/email if available
-   - Estimated price in local currency (e.g. ZAR R)
-   - Estimated distance in kilometers (numeric value, e.g. 3.4) from the user's coordinates/location
-   - Stock availability note
-4. Return structured JSON strictly matching the schema.
+1. Identify exact OEM and reputable aftermarket part numbers, specifications, category, and post-purchase storage/handling guidelines.
+2. Search for real automotive parts suppliers/retailers near the user's location with store name, branch, full address, phone number, website, estimated price, numeric price, estimated distance in km, and availability.
+3. Return structured JSON strictly matching the schema.
 `;
 
     const response = await ai.models.generateContent({
@@ -115,8 +158,6 @@ Instructions:
     });
 
     const parsed = JSON.parse(response.text || '{"parts":[]}');
-
-    // Enrich and sort supplier options by Previous Purchase History first, then Nearest Distance
     const normalizedPrev = previousVendors.map((v: string) => v.toLowerCase().trim());
 
     const enrichedParts = (parsed.parts || []).map((part: any) => {
